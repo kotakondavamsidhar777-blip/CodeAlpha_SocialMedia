@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Profile — ConnectAlpha</title>
+  <link rel="stylesheet" href="/css/style.css"/>
+</head>
+<body>
+
+<!-- NAVBAR -->
+<nav class="navbar">
+  <div class="logo" onclick="window.location.href='/'" style="cursor:pointer">ConnectAlpha</div>
+  <div style="margin-left:auto;display:flex;align-items:center;gap:0.5rem" id="nav-right"></div>
+</nav>
+
+<div style="max-width:780px;margin:1.5rem auto;padding:0 1rem">
+  <div id="profile-container">
+    <div style="text-align:center;padding:3rem;color:var(--text-muted)">Loading profile…</div>
+  </div>
+</div>
+
+<!-- EDIT PROFILE MODAL -->
+<div class="modal-overlay" id="edit-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Edit Profile</h3>
+      <button class="modal-close" onclick="closeModal('edit-modal')">✕</button>
+    </div>
+    <div class="form-group">
+      <label>Display Name</label>
+      <input type="text" id="edit-name"/>
+    </div>
+    <div class="form-group">
+      <label>Bio</label>
+      <input type="text" id="edit-bio" placeholder="Tell people about yourself…" maxlength="160"/>
+    </div>
+    <div class="form-group">
+      <label>Website</label>
+      <input type="text" id="edit-website" placeholder="https://…"/>
+    </div>
+    <div class="form-group">
+      <label>Avatar Image</label>
+      <input type="file" id="edit-avatar" accept="image/*"/>
+    </div>
+    <button class="btn btn-primary btn-full" onclick="saveProfile()">Save Changes</button>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script src="/js/utils.js"></script>
+<script>
+  if (!getUser()) window.location.href = '/auth.html';
+
+  const me = getUser();
+  const params = new URLSearchParams(window.location.search);
+  const username = params.get('u') || me.username;
+  let profileUser = null;
+
+  // Navbar
+  document.getElementById('nav-right').innerHTML = `
+    ${avatarImg(me, 34, 'nav-avatar')}
+    <button class="nav-btn nav-btn-ghost" onclick="window.location.href='/'">← Feed</button>
+    <button class="nav-btn nav-btn-ghost" onclick="logout()">Logout</button>`;
+
+  async function loadProfile() {
+    const container = document.getElementById('profile-container');
+    try {
+      const { user, posts } = await apiFetch(`/users/${username}`);
+      profileUser = user;
+
+      const isMe = user._id === me._id;
+      const isFollowing = user.followers.some(f => (f._id || f) === me._id);
+
+      container.innerHTML = `
+        <div class="profile-cover"></div>
+        <div class="profile-info-card">
+          <div class="profile-top-row">
+            <div class="profile-avatar-wrap">
+              ${avatarImg(user, 96, 'profile-avatar')}
+            </div>
+            <div style="display:flex;gap:0.6rem;align-items:center">
+              ${isMe
+                ? `<button class="btn btn-outline btn-sm" onclick="openEditModal()">✏️ Edit Profile</button>`
+                : `<button class="btn ${isFollowing ? 'btn-outline' : 'btn-primary'} btn-sm" id="follow-btn"
+                     onclick="toggleFollow('${user._id}')">
+                     ${isFollowing ? 'Following' : 'Follow'}
+                   </button>`}
+            </div>
+          </div>
+          <div class="profile-name">${user.name}</div>
+          <div class="profile-username">@${user.username}</div>
+          ${user.bio ? `<div class="profile-bio">${user.bio}</div>` : ''}
+          ${user.website ? `<div style="font-size:0.85rem;margin-bottom:0.8rem"><a href="${user.website}" target="_blank" style="color:var(--primary)">${user.website}</a></div>` : ''}
+          <div class="profile-stats">
+            <div class="profile-stat">
+              <span class="num">${posts.length}</span>
+              <span class="lbl">Posts</span>
+            </div>
+            <div class="profile-stat">
+              <span class="num">${user.followers.length}</span>
+              <span class="lbl">Followers</span>
+            </div>
+            <div class="profile-stat">
+              <span class="num">${user.following.length}</span>
+              <span class="lbl">Following</span>
+            </div>
+          </div>
+        </div>
+
+        <div style="margin-top:1rem">
+          ${posts.length
+            ? `<div class="profile-posts-grid" id="posts-grid">
+                ${posts.map(p => `
+                  <div class="profile-post-thumb" onclick="window.location.href='/index.html'">
+                    ${p.image
+                      ? `<img src="${p.image}" alt="post" loading="lazy"/>`
+                      : `<div class="text-thumb">${p.content.slice(0, 80)}${p.content.length > 80 ? '…' : ''}</div>`}
+                  </div>`).join('')}
+               </div>`
+            : `<div class="empty-state"><div class="icon">📷</div><h3>No posts yet</h3><p>${isMe ? 'Share your first post!' : `${user.name} hasn't posted yet.`}</p></div>`}
+        </div>`;
+    } catch (err) {
+      container.innerHTML = `<div class="empty-state"><div class="icon">⚠️</div><h3>User not found</h3><p>${err.message}</p></div>`;
+    }
+  }
+
+  async function toggleFollow(userId) {
+    try {
+      const { following } = await apiFetch(`/users/${userId}/follow`, { method: 'POST' });
+      const btn = document.getElementById('follow-btn');
+      btn.textContent = following ? 'Following' : 'Follow';
+      btn.className = `btn ${following ? 'btn-outline' : 'btn-primary'} btn-sm`;
+      // Update follower count
+      loadProfile();
+    } catch (err) { showToast(err.message, 'error'); }
+  }
+
+  function openEditModal() {
+    document.getElementById('edit-name').value    = me.name    || '';
+    document.getElementById('edit-bio').value     = me.bio     || '';
+    document.getElementById('edit-website').value = me.website || '';
+    document.getElementById('edit-modal').classList.add('open');
+  }
+
+  function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+  async function saveProfile() {
+    const formData = new FormData();
+    formData.append('name',    document.getElementById('edit-name').value.trim());
+    formData.append('bio',     document.getElementById('edit-bio').value.trim());
+    formData.append('website', document.getElementById('edit-website').value.trim());
+
+    const file = document.getElementById('edit-avatar').files[0];
+    if (file) formData.append('avatar', file);
+
+    try {
+      const updated = await apiFetch('/users/me/update', { method: 'PUT', body: formData });
+      // Update local storage
+      const user = getUser();
+      Object.assign(user, { name: updated.name, bio: updated.bio, website: updated.website, avatar: updated.avatar });
+      localStorage.setItem('user', JSON.stringify(user));
+      closeModal('edit-modal');
+      showToast('Profile updated!', 'success');
+      loadProfile();
+    } catch (err) { showToast(err.message, 'error'); }
+  }
+
+  loadProfile();
+</script>
+</body>
+</html>

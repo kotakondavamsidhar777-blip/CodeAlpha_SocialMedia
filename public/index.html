@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>ConnectAlpha — Home</title>
+  <link rel="stylesheet" href="/css/style.css"/>
+</head>
+<body>
+
+<!-- NAVBAR -->
+<nav class="navbar">
+  <div class="logo">ConnectAlpha</div>
+  <div class="nav-search">
+    <span class="search-icon">🔍</span>
+    <input type="text" id="search-input" placeholder="Search users…" oninput="handleSearch()" autocomplete="off"/>
+    <div class="search-results" id="search-results"></div>
+  </div>
+  <div class="nav-right" id="nav-right"></div>
+</nav>
+
+<!-- MAIN LAYOUT -->
+<div class="app-layout">
+
+  <!-- LEFT SIDEBAR -->
+  <aside class="sidebar left-sidebar" id="left-sidebar"></aside>
+
+  <!-- FEED -->
+  <main class="main-feed">
+    <div class="tabs">
+      <button class="tab-btn active" id="tab-feed"    onclick="switchTab('feed')">🏠 Feed</button>
+      <button class="tab-btn"        id="tab-explore" onclick="switchTab('explore')">🔥 Explore</button>
+    </div>
+
+    <!-- COMPOSER -->
+    <div class="composer" id="composer">
+      <div class="composer-top">
+        <div id="composer-avatar"></div>
+        <textarea id="post-content" placeholder="What's on your mind?" maxlength="2000"
+                  oninput="updateCharCount()"></textarea>
+      </div>
+      <div id="image-preview" style="display:none;margin:0.5rem 0">
+        <img id="preview-img" style="max-height:200px;border-radius:10px;object-fit:cover"/>
+        <button onclick="clearImage()" style="background:none;border:none;color:red;cursor:pointer;font-size:0.82rem">✕ Remove</button>
+      </div>
+      <input type="file" id="post-image-input" accept="image/*" style="display:none" onchange="previewImage()"/>
+      <div class="composer-bottom">
+        <div class="composer-actions">
+          <button class="composer-action-btn" onclick="document.getElementById('post-image-input').click()" title="Add photo">📷</button>
+          <span class="char-count" id="char-count">0 / 2000</span>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="submitPost()" id="post-btn">Post</button>
+      </div>
+    </div>
+
+    <!-- POSTS -->
+    <div id="posts-container"></div>
+    <div id="load-more-wrap" style="text-align:center;padding:1rem;display:none">
+      <button class="btn btn-outline btn-sm" onclick="loadMore()">Load more</button>
+    </div>
+  </main>
+
+  <!-- RIGHT SIDEBAR -->
+  <aside class="right-sidebar" id="right-sidebar">
+    <h4>Who to follow</h4>
+    <div id="suggestions-list">
+      <div class="skeleton" style="height:120px;border-radius:10px"></div>
+    </div>
+  </aside>
+</div>
+
+<!-- POST MODAL (view single post) -->
+<div class="modal-overlay" id="post-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Post</h3>
+      <button class="modal-close" onclick="closeModal('post-modal')">✕</button>
+    </div>
+    <div id="modal-post-content"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script src="/js/utils.js"></script>
+<script>
+  // Guard
+  if (!getUser()) window.location.href = '/auth.html';
+
+  const me = getUser();
+  let currentTab = 'feed';
+  let page = 1;
+  let hasMore = false;
+
+  // ===== INIT =====
+  function init() {
+    renderNavbar();
+    renderLeftSidebar();
+    loadSuggestions();
+    loadPosts();
+  }
+
+  // ===== NAVBAR =====
+  function renderNavbar() {
+    document.getElementById('nav-right').innerHTML = `
+      ${avatarImg(me, 34, 'nav-avatar')}
+      <span class="nav-username" onclick="goProfile('${me.username}')">${me.name}</span>
+      <button class="nav-btn nav-btn-ghost" onclick="logout()">Logout</button>`;
+    // Make avatar clickable
+    document.querySelector('#nav-right .nav-avatar')?.addEventListener('click', () => goProfile(me.username));
+  }
+
+  // ===== LEFT SIDEBAR =====
+  function renderLeftSidebar() {
+    document.getElementById('left-sidebar').innerHTML = `
+      <div class="sidebar-user">
+        ${avatarImg(me, 72, 'sidebar-avatar')}
+        <div class="sidebar-name">${me.name}</div>
+        <div class="sidebar-username">@${me.username}</div>
+      </div>
+      <nav>
+        <button class="nav-item active" onclick="switchTab('feed')"><span class="nav-icon">🏠</span> Home</button>
+        <button class="nav-item" onclick="goProfile('${me.username}')"><span class="nav-icon">👤</span> Profile</button>
+        <button class="nav-item" onclick="switchTab('explore')"><span class="nav-icon">🔥</span> Explore</button>
+        <button class="nav-item" onclick="logout()"><span class="nav-icon">🚪</span> Logout</button>
+      </nav>`;
+
+    // Set composer avatar
+    document.getElementById('composer-avatar').innerHTML = avatarImg(me, 42, 'composer-avatar');
+  }
+
+  // ===== TABS =====
+  function switchTab(tab) {
+    currentTab = tab;
+    page = 1;
+    document.getElementById('tab-feed').classList.toggle('active', tab === 'feed');
+    document.getElementById('tab-explore').classList.toggle('active', tab === 'explore');
+    document.getElementById('posts-container').innerHTML = '';
+    loadPosts();
+  }
+
+  // ===== LOAD POSTS =====
+  async function loadPosts(append = false) {
+    const container = document.getElementById('posts-container');
+    if (!append) {
+      container.innerHTML = `<div style="text-align:center;padding:2rem;color:var(--text-muted)">Loading…</div>`;
+    }
+
+    try {
+      const endpoint = currentTab === 'feed'
+        ? `/posts/feed?page=${page}&limit=10`
+        : `/posts/explore?page=${page}&limit=10`;
+
+      const { posts, pages } = await apiFetch(endpoint);
+      hasMore = page < pages;
+
+      if (!append) container.innerHTML = '';
+
+      if (!posts.length && !append) {
+        container.innerHTML = `
+          <div class="empty-state">
+            <div class="icon">📭</div>
+            <h3>${currentTab === 'feed' ? 'Your feed is empty' : 'No posts yet'}</h3>
+            <p>${currentTab === 'feed' ? 'Follow some people to see their posts here.' : 'Be the first to post!'}</p>
+          </div>`;
+        document.getElementById('load-more-wrap').style.display = 'none';
+        return;
+      }
+
+      posts.forEach(p => {
+        container.insertAdjacentHTML('beforeend', renderPostCard(p, me._id));
+      });
+
+      document.getElementById('load-more-wrap').style.display = hasMore ? 'block' : 'none';
+    } catch (err) {
+      container.innerHTML = `<p style="color:red;padding:1rem">${err.message}</p>`;
+    }
+  }
+
+  function loadMore() { page++; loadPosts(true); }
+
+  // ===== SUGGESTIONS =====
+  async function loadSuggestions() {
+    const list = document.getElementById('suggestions-list');
+    try {
+      const users = await apiFetch('/users/me/suggestions');
+      if (!users.length) { list.innerHTML = '<p style="font-size:0.82rem;color:var(--text-muted)">No suggestions right now.</p>'; return; }
+      list.innerHTML = users.map(u => `
+        <div class="suggest-item">
+          ${avatarImg(u, 40, 'suggest-avatar')}
+          <div class="suggest-info">
+            <div class="suggest-name">${u.name}</div>
+            <div class="suggest-username">@${u.username}</div>
+          </div>
+          <button class="follow-btn" id="follow-${u._id}" onclick="toggleFollow('${u._id}', this)">Follow</button>
+        </div>`).join('');
+    } catch { list.innerHTML = ''; }
+  }
+
+  async function toggleFollow(userId, btn) {
+    try {
+      const { following } = await apiFetch(`/users/${userId}/follow`, { method: 'POST' });
+      btn.textContent = following ? 'Following' : 'Follow';
+      btn.classList.toggle('following', following);
+    } catch (err) { showToast(err.message, 'error'); }
+  }
+
+  // ===== COMPOSE POST =====
+  let selectedImageFile = null;
+
+  function updateCharCount() {
+    const len = document.getElementById('post-content').value.length;
+    const el = document.getElementById('char-count');
+    el.textContent = `${len} / 2000`;
+    el.className = `char-count ${len > 1800 ? 'warn' : ''}`;
+  }
+
+  function previewImage() {
+    const file = document.getElementById('post-image-input').files[0];
+    if (!file) return;
+    selectedImageFile = file;
+    const reader = new FileReader();
+    reader.onload = e => {
+      document.getElementById('preview-img').src = e.target.result;
+      document.getElementById('image-preview').style.display = 'block';
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function clearImage() {
+    selectedImageFile = null;
+    document.getElementById('post-image-input').value = '';
+    document.getElementById('image-preview').style.display = 'none';
+  }
+
+  async function submitPost() {
+    const content = document.getElementById('post-content').value.trim();
+    if (!content) return showToast('Write something first!', 'error');
+
+    const btn = document.getElementById('post-btn');
+    btn.disabled = true; btn.textContent = 'Posting…';
+
+    try {
+      const formData = new FormData();
+      formData.append('content', content);
+
+      // extract hashtags
+      const tags = [...content.matchAll(/#(\w+)/g)].map(m => m[1]);
+      if (tags.length) formData.append('tags', tags.join(','));
+
+      if (selectedImageFile) formData.append('image', selectedImageFile);
+
+      const post = await apiFetch('/posts', { method: 'POST', body: formData });
+
+      document.getElementById('post-content').value = '';
+      clearImage();
+      updateCharCount();
+
+      const container = document.getElementById('posts-container');
+      container.insertAdjacentHTML('afterbegin', renderPostCard(post, me._id));
+      showToast('Posted! 🎉', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      btn.disabled = false; btn.textContent = 'Post';
+    }
+  }
+
+  // ===== SEARCH =====
+  let searchTimer;
+  function handleSearch() {
+    clearTimeout(searchTimer);
+    const q = document.getElementById('search-input').value.trim();
+    const results = document.getElementById('search-results');
+    if (!q) { results.classList.remove('open'); return; }
+    searchTimer = setTimeout(async () => {
+      try {
+        const users = await apiFetch(`/users/search?q=${encodeURIComponent(q)}`);
+        results.innerHTML = users.length
+          ? users.map(u => `
+            <div class="search-result-item" onclick="goProfile('${u.username}')">
+              ${avatarImg(u, 32)}
+              <div>
+                <div style="font-size:0.85rem;font-weight:600">${u.name}</div>
+                <div style="font-size:0.75rem;color:var(--text-muted)">@${u.username}</div>
+              </div>
+            </div>`).join('')
+          : `<div style="padding:1rem;text-align:center;font-size:0.85rem;color:var(--text-muted)">No users found</div>`;
+        results.classList.add('open');
+      } catch {}
+    }, 300);
+  }
+
+  // Close search on outside click
+  document.addEventListener('click', e => {
+    if (!e.target.closest('.nav-search')) {
+      document.getElementById('search-results').classList.remove('open');
+    }
+  });
+
+  function filterTag(tag) {
+    currentTab = 'explore';
+    page = 1;
+    document.getElementById('tab-explore').classList.add('active');
+    document.getElementById('tab-feed').classList.remove('active');
+    document.getElementById('posts-container').innerHTML = '';
+    apiFetch(`/posts/explore?tag=${tag}&page=1&limit=10`).then(({ posts, pages }) => {
+      const container = document.getElementById('posts-container');
+      if (!posts.length) { container.innerHTML = `<div class="empty-state"><div class="icon">🏷</div><h3>No posts tagged #${tag}</h3></div>`; return; }
+      posts.forEach(p => container.insertAdjacentHTML('beforeend', renderPostCard(p, me._id)));
+    });
+  }
+
+  function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+  init();
+</script>
+</body>
+</html>
